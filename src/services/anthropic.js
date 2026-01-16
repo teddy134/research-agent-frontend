@@ -1,0 +1,293 @@
+import Anthropic from '@anthropic-ai/sdk';
+
+// Initialize client (only for development - move to backend for production)
+const client = new Anthropic({
+  apiKey: import.meta.env.VITE_ANTHROPIC_API_KEY,
+  dangerouslyAllowBrowser: true // ⚠️ Only use in development!
+});
+
+/**
+ * Perform comprehensive research using Claude with web search
+ */
+export const performResearch = async (config, onProgress) => {
+  try {
+    onProgress?.('Initializing research agent...', 15);
+
+    const systemPrompt = `You are an expert research analyst conducting comprehensive research.
+
+**Research Topic:** ${config.topic}
+
+**Research Objective:** ${config.objective}
+
+**Target Regions/Markets:** ${config.regions.join(', ')}
+
+${config.additionalNotes ? `**Additional Context:** ${config.additionalNotes}` : ''}
+
+${config.files.length > 0 ? `**Note:** The user has uploaded ${config.files.length} supporting document(s) for context.` : ''}
+
+**Your Task:**
+1. Use web search extensively to find current, authoritative information
+2. Search for region-specific insights for: ${config.regions.join(', ')}
+3. Analyze multiple sources and synthesize findings
+4. Identify key trends, opportunities, and challenges
+5. Provide actionable recommendations
+
+**Required Structure:**
+# ${config.topic}
+
+## Executive Summary
+[2-3 paragraph overview of key findings]
+
+## Research Objective
+[Restate and contextualize the objective]
+
+## Key Findings
+
+### Finding 1: [Title]
+[Detailed analysis with specific data points]
+
+### Finding 2: [Title]
+[Detailed analysis with specific data points]
+
+### Finding 3: [Title]
+[Detailed analysis with specific data points]
+
+### Finding 4: [Title]
+[Detailed analysis with specific data points]
+
+### Finding 5: [Title]
+[Detailed analysis with specific data points]
+
+## Regional Analysis
+${config.regions.map(region => `
+### ${region}
+- Market Overview: [Current state and size]
+- Key Trends: [What's happening now]
+- Opportunities: [Growth areas]
+- Challenges: [Obstacles and risks]
+`).join('\n')}
+
+## Recommendations
+
+### Immediate Actions (0-3 months)
+1. [Specific actionable recommendation]
+2. [Specific actionable recommendation]
+3. [Specific actionable recommendation]
+
+### Short-term Strategy (3-12 months)
+1. [Strategic initiative]
+2. [Strategic initiative]
+3. [Strategic initiative]
+
+### Long-term Vision (1-3 years)
+1. [Long-term goal]
+2. [Long-term goal]
+3. [Long-term goal]
+
+## Sources
+[List all sources consulted during research]
+
+## Conclusion
+[Summary and final thoughts]
+
+Be thorough, use web search extensively, cite specific data and sources, and provide actionable insights.`;
+
+    onProgress?.('Searching the web and analyzing sources...', 30);
+
+    const response = await client.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 4096,
+      tools: [
+        {
+          type: 'web_search_20250305',
+          name: 'web_search'
+        }
+      ],
+      messages: [
+        {
+          role: 'user',
+          content: systemPrompt
+        }
+      ]
+    });
+
+    onProgress?.('Processing research results...', 90);
+
+    // Extract text content from response
+    const textContent = response.content
+      .filter(block => block.type === 'text')
+      .map(block => block.text)
+      .join('\n\n');
+
+    // Log the response for debugging
+    console.log('🔍 Research Response:', {
+      contentBlocks: response.content.length,
+      hasText: textContent.length > 0,
+      usage: response.usage
+    });
+
+    onProgress?.('Research analysis complete', 100);
+
+    return {
+      content: textContent,
+      sources: extractSources(response),
+      usage: response.usage
+    };
+
+  } catch (error) {
+    console.error('Research error:', error);
+    throw new Error(`Research failed: ${error.message}`);
+  }
+};
+
+/**
+ * Generate artifact in the specified format
+ */
+export const generateArtifact = async (config, researchData) => {
+  const { artifactType } = config;
+
+  // For markdown, return the research content directly
+  if (artifactType === 'markdown') {
+    return {
+      type: 'markdown',
+      content: formatMarkdown(researchData.content, config),
+      filename: sanitizeFilename(config.topic),
+      metadata: {
+        topic: config.topic,
+        regions: config.regions,
+        generatedAt: new Date().toISOString(),
+        wordCount: researchData.content.split(/\s+/).length,
+        usage: researchData.usage
+      }
+    };
+  }
+
+  // For other formats, we need additional libraries
+  // This is a placeholder - see README for implementation details
+  return await generateDocumentArtifact(artifactType, researchData, config);
+};
+
+/**
+ * Format research content as markdown
+ */
+const formatMarkdown = (content, config) => {
+  const timestamp = new Date().toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+
+  return `# ${config.topic}
+
+**Research Date:** ${timestamp}
+**Target Regions:** ${config.regions.join(', ')}
+**Generated by:** AI Research Agent
+
+---
+
+${content}
+
+---
+
+*This research was conducted using Claude AI with web search capabilities. Please verify critical information from primary sources.*
+`;
+};
+
+/**
+ * Extract sources from Claude response
+ */
+const extractSources = (response) => {
+  // Look for tool use blocks that indicate web searches
+  const sources = [];
+
+  response.content.forEach(block => {
+    if (block.type === 'tool_use' && block.name === 'web_search') {
+      // Extract search queries as source indicators
+      sources.push({
+        type: 'search',
+        query: block.input?.query || 'Unknown'
+      });
+    }
+  });
+
+  return sources;
+};
+
+/**
+ * Sanitize filename for safe file downloads
+ */
+const sanitizeFilename = (filename) => {
+  return filename
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .substring(0, 50);
+};
+
+/**
+ * Generate document artifacts (docx, pptx, xlsx, pdf)
+ * This requires additional libraries - see README for implementation
+ */
+const generateDocumentArtifact = async (type, researchData, config) => {
+  console.warn(`Document generation for ${type} not yet implemented`);
+  console.log('Install required libraries: npm install docx pptxgenjs xlsx jspdf');
+  console.log('See README.md for implementation details');
+
+  // For now, return markdown format with a note
+  return {
+    type: type,
+    content: `# ${type.toUpperCase()} Generation Not Yet Implemented
+
+${researchData.content}
+
+---
+
+**Note:** To generate ${type.toUpperCase()} files, install the required libraries:
+\`\`\`bash
+npm install docx pptxgenjs xlsx jspdf
+\`\`\`
+
+See README.md for implementation details.
+`,
+    filename: sanitizeFilename(config.topic),
+    metadata: {
+      topic: config.topic,
+      regions: config.regions,
+      generatedAt: new Date().toISOString(),
+      format: type,
+      implementationStatus: 'pending'
+    }
+  };
+};
+
+/**
+ * Stream research progress (for future implementation)
+ */
+export const streamResearch = async (config, onChunk, onComplete) => {
+  try {
+    const stream = await client.messages.stream({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 4096,
+      tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+      messages: [
+        {
+          role: 'user',
+          content: `Research topic: ${config.topic}. Objective: ${config.objective}`
+        }
+      ]
+    });
+
+    for await (const event of stream) {
+      if (event.type === 'content_block_delta') {
+        onChunk?.(event.delta.text);
+      }
+    }
+
+    const finalMessage = await stream.finalMessage();
+    onComplete?.(finalMessage);
+
+  } catch (error) {
+    console.error('Streaming error:', error);
+    throw error;
+  }
+};
